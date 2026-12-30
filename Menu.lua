@@ -1,6 +1,3 @@
---!nocheck
---!nolint
-
 local function Report(msg, toast)
     print("[LIP Menu] " .. msg)
     if toast then
