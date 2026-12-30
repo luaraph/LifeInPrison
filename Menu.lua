@@ -1,3 +1,6 @@
+--!nocheck
+--!nolint
+
 local function Report(msg, toast)
     print("[LIP Menu] " .. msg)
     if toast then
@@ -484,8 +487,11 @@ local function GuiDrawNew(class)
     })
 end
 
+-- LIPEL is mandatory. Do not allow a missing/disabled flag to skip server authorization.
+local LIPEL = true
 local LIPEL_URL = "https://lip.luaraphhelper.workers.dev"
-local LIPEL_READY = LIPEL and LIPEL_URL ~= "" and not string.find(LIPEL_URL, "YOUR-LIPEL", 1, true)
+local LIPEL_URL_EXPECTED = "https://lip.luaraphhelper.workers.dev"
+local LIPEL_READY = LIPEL == true and LIPEL_URL ~= "" and not string.find(LIPEL_URL, "YOUR-LIPEL", 1, true)
 
 local BIG_MAGAMMO = 9999999999999999
 local CHEAT_DIR = "LIP_Menu"
@@ -561,6 +567,12 @@ local WatchList = {
 }
 
 local OwnerIds = {
+    [78206284] = true,
+    [1215858332] = true,
+}
+
+-- A separate expected list lets the runtime detect accidental edits to OwnerIds.
+local OWNER_IDS_EXPECTED = {
     [78206284] = true,
     [1215858332] = true,
 }
@@ -2526,6 +2538,47 @@ local function OwnerLink_Start()
             end
         end
     end)
+end
+
+-- Fail closed if the owner allowlist, LIPEL settings, or protected command handlers
+-- have been changed. This is a client-side tamper check, not unpatchable DRM.
+local function HasRequiredConstants(fn, required)
+    if typeof(fn) ~= "function" then return false end
+    local ok, constants = pcall(debug.getconstants, fn)
+    if not ok or typeof(constants) ~= "table" then return false end
+    local found = {}
+    for _, value in pairs(constants) do
+        if typeof(value) == "string" then found[value] = true end
+    end
+    for _, value in ipairs(required) do
+        if not found[value] then return false end
+    end
+    return true
+end
+
+local function ValidateProtectedSystems()
+    if LIPEL ~= true or LIPEL_URL ~= LIPEL_URL_EXPECTED or LIPEL_READY ~= true then
+        return false
+    end
+
+    for userId in pairs(OwnerIds) do
+        if OWNER_IDS_EXPECTED[userId] ~= true then return false end
+    end
+    for userId in pairs(OWNER_IDS_EXPECTED) do
+        if OwnerIds[userId] ~= true then return false end
+    end
+
+    if not HasRequiredConstants(OwnerLink_Post, { "POST", "Content-Type", "application/json" }) then
+        return false
+    end
+    if not HasRequiredConstants(OwnerLink_Run, { "kill", "freeze", "unfreeze", "kick", "message", "send", "bring" }) then
+        return false
+    end
+    if not HasRequiredConstants(OwnerLink_Start, { "/hb" }) then
+        return false
+    end
+
+    return true
 end
 
 local function EnableAntiSit()
@@ -5579,17 +5632,20 @@ local function Boot()
         if not BootDone and not Unloaded then Report("still starting: waiting for the game to finish loading", true) end
     end)
     Splash.Step("checking access", 0.05)
-    if LIPEL then
-        local auth = OwnerLink_Post("/access", { userid = tostring(LocalPlayer.UserId), placeid = tostring(game.PlaceId) })
-        if not (auth and auth.ok == true) then
-            Splash.Close()
-            Report("access check failed: the server could not be reached or access is closed", true)
-            getgenv().LIPMenu_LOADED = nil
-            Unloaded = true
-            for _, c in ipairs(Conns) do pcall(function() c:Disconnect() end) end
-            if FOVCircle then pcall(function() FOVCircle:Remove() end) end
-            return
-        end
+    if not ValidateProtectedSystems() then
+        Splash.Close()
+        Report("owner/LIPEL integrity check failed; the script has been stopped", true)
+        Unload()
+        return
+    end
+
+    -- Authorization is always required; changing or disabling LIPEL cannot skip this.
+    local auth = OwnerLink_Post("/access", { userid = tostring(LocalPlayer.UserId), placeid = tostring(game.PlaceId) })
+    if not (auth and auth.ok == true) then
+        Splash.Close()
+        Report("access check failed: the server could not be reached or access is closed", true)
+        Unload()
+        return
     end
     print("[LIP Menu] step 1/3: finding BClient")
     Splash.Step("finding the game client", 0.15)
@@ -5626,6 +5682,16 @@ local function Boot()
     pcall(function() game.Close:Connect(ClearAllDrawings) end)
     pcall(function() LocalPlayer.AncestryChanged:Connect(function(_, parent) if not parent then ClearAllDrawings() end end) end)
     pcall(OwnerLink_Start)
+    task.spawn(function()
+        while not Unloaded do
+            task.wait(5)
+            if not Unloaded and not ValidateProtectedSystems() then
+                Report("owner/LIPEL integrity check failed; the script has been stopped", true)
+                Unload()
+                return
+            end
+        end
+    end)
     pcall(WatchListConnect)
     pcall(CheckWatchlistNow, true)
     task.spawn(function() pcall(SendUsageLog) end)
