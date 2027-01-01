@@ -2312,6 +2312,7 @@ local HttpRequest = (typeof(request) == "function" and request)
     or (typeof(http_request) == "function" and http_request)
     or (syn and typeof(syn.request) == "function" and syn.request)
     or (fluxus and typeof(fluxus.request) == "function" and fluxus.request)
+    or (http and typeof(http.request) == "function" and http.request)
 
 local function LIPELReport(msg)
     print("[LIP Menu] LIPEL: " .. msg)
